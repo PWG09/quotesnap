@@ -1,2 +1,58 @@
-import Link from "next/link";import {redirect} from "next/navigation";import {createClient} from "@/lib/supabase/server";
-export default async function Dashboard(){const s=await createClient();const{data:{user}}=await s.auth.getUser();if(!user)redirect("/login");const{data:m}=await s.from("qs_organization_members").select("organization_id,role").eq("user_id",user.id).limit(1).maybeSingle();if(!m)redirect("/onboarding");const{data:o}=await s.from("qs_organizations").select("name,currency").eq("id",m.organization_id).single();const{count:qc}=await s.from("qs_quotes").select("id",{count:"exact",head:true}).eq("organization_id",m.organization_id);const{count:cc}=await s.from("qs_customers").select("id",{count:"exact",head:true}).eq("organization_id",m.organization_id);const{data:quotes}=await s.from("qs_quotes").select("id,quote_number,title,total_cents,status,created_at").eq("organization_id",m.organization_id).order("created_at",{ascending:false}).limit(5);const currency=o?.currency||"USD";const money=new Intl.NumberFormat("en-US",{style:"currency",currency});return <><div className="page-head"><div><h1>{o?.name||"Dashboard"}</h1><p className="muted">Your quoting workspace.</p></div><Link href="/dashboard/quotes/new" className="btn primary">+ Create quote</Link></div><div className="stats"><div className="card stat"><span className="muted">Quotes</span><strong>{qc??0}</strong></div><div className="card stat"><span className="muted">Customers</span><strong>{cc??0}</strong></div><div className="card stat"><span className="muted">Accepted</span><strong>{quotes?.filter(q=>q.status==="accepted").length??0}</strong></div><div className="card stat"><span className="muted">Role</span><strong className="small-stat">{m.role}</strong></div></div><div className="card table-card"><div className="section-head"><h2>Recent quotes</h2><Link href="/dashboard/quotes/new" className="link">New quote</Link></div>{quotes?.length?<div className="quote-list">{quotes.map(q=><div className="quote-row" key={q.id}><div><strong>{q.quote_number}</strong><span>{q.title||"Untitled quote"}</span></div><div><strong>{money.format((q.total_cents||0)/100)}</strong><span className="status">{q.status}</span></div></div>)}</div>:<div className="empty"><h3>No quotes yet</h3><p className="muted">Create your first quote to start using QuoteSnap.</p><Link href="/dashboard/quotes/new" className="btn primary">Create first quote</Link></div>}</div></>}
+import Link from "next/link";
+import { money } from "@/lib/money";
+import { requireWorkspace } from "@/lib/session";
+
+export default async function Dashboard() {
+  const { supabase, org, role } = await requireWorkspace();
+  const count = (table: string) =>
+    supabase.from(table).select("id", { count: "exact", head: true }).eq("organization_id", org.id);
+
+  const [quotes, customers, accepted, recent] = await Promise.all([
+    count("qs_quotes"),
+    count("qs_customers"),
+    count("qs_quotes").eq("status", "accepted"),
+    supabase
+      .from("qs_quotes")
+      .select("id, quote_number, title, total_cents, currency, status")
+      .eq("organization_id", org.id)
+      .order("created_at", { ascending: false })
+      .limit(5),
+  ]);
+  if (recent.error) throw recent.error;
+
+  const stats = [["Quotes", quotes.count], ["Customers", customers.count], ["Accepted", accepted.count]] as const;
+
+  return (
+    <>
+      <div className="page-head">
+        <div><h1>{org.name}</h1><p className="muted">Your quoting workspace.</p></div>
+        <Link href="/dashboard/quotes/new" className="btn primary">+ Create quote</Link>
+      </div>
+      <div className="stats">
+        {stats.map(([label, value]) => (
+          <div className="card stat" key={label}><span className="muted">{label}</span><strong>{value ?? "—"}</strong></div>
+        ))}
+        <div className="card stat"><span className="muted">Role</span><strong className="small-stat">{role}</strong></div>
+      </div>
+      <div className="card table-card">
+        <div className="section-head"><h2>Recent quotes</h2></div>
+        {recent.data.length ? (
+          <div className="quote-list">
+            {recent.data.map((q) => (
+              <div className="quote-row" key={q.id}>
+                <div><strong>{q.quote_number}</strong><span>{q.title || "Untitled quote"}</span></div>
+                <div><strong>{money(q.total_cents, q.currency)}</strong><span className="status">{q.status}</span></div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="empty">
+            <h3>No quotes yet</h3>
+            <p className="muted">Create your first quote to start using QuoteSnap.</p>
+            <Link href="/dashboard/quotes/new" className="btn primary">Create first quote</Link>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

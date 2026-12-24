@@ -1,2 +1,23 @@
-import {createClient} from "@/lib/supabase/server";
-export default async function Settings(){const s=await createClient();const{data:{user}}=await s.auth.getUser();const{data:m}=await s.from("qs_organization_members").select("organization_id,role").eq("user_id",user!.id).limit(1).maybeSingle();const{data:o}=m?await s.from("qs_organizations").select("name,slug,currency,plan,subscription_status").eq("id",m.organization_id).single():{data:null};return <><h1>Settings</h1><div className="card form-card"><h2>Workspace</h2><div className="settings-grid"><div><span className="muted">Business</span><strong>{o?.name||"Not configured"}</strong></div><div><span className="muted">URL slug</span><strong>{o?.slug||"—"}</strong></div><div><span className="muted">Currency</span><strong>{o?.currency||"USD"}</strong></div><div><span className="muted">Plan</span><strong>{o?.plan||"free"} · {o?.subscription_status||"inactive"}</strong></div></div><p className="muted">Account: {user?.email}</p></div></>}
+import { requireWorkspace } from "@/lib/session";
+
+export default async function Settings() {
+  const { user, org } = await requireWorkspace();
+  const rows = [
+    ["Business", org.name],
+    ["URL slug", org.slug],
+    ["Currency", org.currency],
+    ["Plan", `${org.plan} · ${org.subscription_status}`],
+  ];
+  return (
+    <>
+      <h1>Settings</h1>
+      <div className="card form-card">
+        <h2>Workspace</h2>
+        <div className="settings-grid">
+          {rows.map(([label, value]) => <div key={label}><span className="muted">{label}</span><strong>{value}</strong></div>)}
+        </div>
+        <p className="muted">Account: {user.email}</p>
+      </div>
+    </>
+  );
+}

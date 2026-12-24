@@ -1,2 +1,16 @@
-import {NextResponse} from "next/server";import {createClient} from "@/lib/supabase/server";
-export async function POST(req:Request){const form=await req.formData();const token=String(form.get("token")||"");if(!token||token.length>200)return NextResponse.json({error:"Invalid quote link."},{status:400});const s=await createClient();const{data, error}=await s.rpc("qs_accept_public_quote",{p_token:token});if(error||data!==true)return NextResponse.json({error:"This quote is no longer available."},{status:410});return NextResponse.redirect(new URL("/q/"+encodeURIComponent(token)+"?accepted=1",req.url),{status:303});}
+import { NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+
+export async function POST(req: Request) {
+  const form = await req.formData().catch(() => null);
+  const token = String(form?.get("token") ?? "");
+  if (!/^[0-9a-f-]{72}$/.test(token)) return NextResponse.json({ error: "Invalid quote link." }, { status: 400 });
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("qs_accept_public_quote", { p_token: token });
+  if (error) console.error("quote_accept_failed", error);
+
+  const back = new URL(`/q/${token}`, req.url);
+  if (error || data !== true) back.searchParams.set("error", "1");
+  return NextResponse.redirect(back, 303);
+}
