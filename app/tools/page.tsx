@@ -1,1 +1,25 @@
-import Link from "next/link"; const tools=[["Painting","/tools/painting"],["Cleaning","/tools/cleaning"],["Landscaping","/tools/landscaping"],["Plumbing","/tools/plumbing"]]; export default function Tools(){return <main className="container section"><h1>Free Estimate Calculators</h1><p className="muted">Useful calculators for service businesses.</p><div className="grid" style={{marginTop:25}}>{tools.map(x=><Link href={x[1]} className="card" key={x[1]}><h2>{x[0]} Estimate Calculator</h2><p className="muted">Calculate a starting estimate and create a professional quote.</p></Link>)}</div></main>}
+import Link from "next/link";
+import { SiteHeader } from "@/components/site-header";
+import { TOOLS } from "@/lib/tools";
+
+export const metadata = { title: "Free estimate calculators" };
+
+export default function Tools() {
+  return (
+    <>
+      <SiteHeader />
+      <main className="container section">
+        <h1>Free estimate calculators</h1>
+        <p className="muted">Useful calculators for service businesses.</p>
+        <div className="grid gap-top">
+          {Object.entries(TOOLS).map(([slug, name]) => (
+            <Link href={`/tools/${slug}`} className="card" key={slug}>
+              <h2 className="card-title">{name} estimate calculator</h2>
+              <p className="muted">Calculate a starting estimate and create a professional quote.</p>
+            </Link>
+          ))}
+        </div>
+      </main>
+    </>
+  );
+}

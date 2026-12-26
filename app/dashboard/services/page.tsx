@@ -1,2 +1,33 @@
-import {createClient} from "@/lib/supabase/server";
-export default async function Services(){const s=await createClient();const{data:{user}}=await s.auth.getUser();const{data:m}=await s.from("qs_organization_members").select("organization_id").eq("user_id",user!.id).limit(1).maybeSingle();const{data:services}=m?await s.from("qs_services").select("id,name,description,default_price_cents,active").eq("organization_id",m.organization_id).order("created_at",{ascending:false}).limit(50):{data:[]};return <><h1>Services</h1><p className="muted">Reusable services and default prices.</p><div className="card table-card">{services?.length?<div className="quote-list">{services.map(x=><div className="quote-row" key={x.id}><div><strong>{x.name}</strong><span>{x.description||"No description"}</span></div><strong>{new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(x.default_price_cents/100)}</strong></div>)}</div>:<div className="empty"><h3>No services yet</h3><p className="muted">Add services when you are ready to reuse pricing.</p></div>}</div></>}
+import { money } from "@/lib/money";
+import { requireWorkspace } from "@/lib/session";
+
+export default async function Services() {
+  const { supabase, org } = await requireWorkspace();
+  const { data, error } = await supabase
+    .from("qs_services")
+    .select("id, name, description, default_price_cents")
+    .eq("organization_id", org.id)
+    .order("created_at", { ascending: false })
+    .limit(50);
+  if (error) throw error;
+
+  return (
+    <>
+      <div className="page-head"><div><h1>Services</h1><p className="muted">Reusable services and default prices.</p></div></div>
+      <div className="card table-card">
+        {data.length ? (
+          <div className="quote-list">
+            {data.map((s) => (
+              <div className="quote-row" key={s.id}>
+                <div><strong>{s.name}</strong><span>{s.description || "No description"}</span></div>
+                <strong>{money(s.default_price_cents, org.currency)}</strong>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="empty"><h3>No services yet</h3><p className="muted">Saved services will be listed here.</p></div>
+        )}
+      </div>
+    </>
+  );
+}

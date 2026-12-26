@@ -1,1 +1,11 @@
-export default function Analytics(){return <><h1>Analytics</h1><p className="muted">Quote activity will appear here once your workspace has real quote data.</p><div className="card empty"><h3>Not enough data yet</h3><p className="muted">We won't show made-up metrics. Create and send quotes first.</p></div></>}
+export default function Analytics() {
+  return (
+    <>
+      <h1>Analytics</h1>
+      <div className="card empty">
+        <h3>Not available yet</h3>
+        <p className="muted">Quote activity will appear here in a future update.</p>
+      </div>
+    </>
+  );
+}

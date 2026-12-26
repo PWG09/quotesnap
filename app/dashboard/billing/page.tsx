@@ -1,1 +1,16 @@
-import {createClient} from "@/lib/supabase/server";export default async function Billing(){const s=await createClient();const{data:{user}}=await s.auth.getUser();const{data:m}=await s.from("qs_organization_members").select("organization_id").eq("user_id",user!.id).limit(1).maybeSingle();const{data:o}=m?await s.from("qs_organizations").select("plan,subscription_status").eq("id",m.organization_id).single():{data:null};return <><h1>Billing</h1><p className="muted">Manage your QuoteSnap subscription.</p><div className="card"><span className="muted">Current plan</span><h2>{o?.plan||"free"}</h2><p className="muted">Status: {o?.subscription_status||"inactive"}</p><p className="muted">Stripe checkout will be available here once the production billing keys and webhook are configured.</p></div></>}
+import { requireWorkspace } from "@/lib/session";
+
+export default async function Billing() {
+  const { org } = await requireWorkspace();
+  return (
+    <>
+      <h1>Billing</h1>
+      <div className="card form-card">
+        <span className="muted">Current plan</span>
+        <h2 className="small-stat">{org.plan}</h2>
+        <p className="muted">Status: {org.subscription_status}</p>
+        <p className="muted">Paid plans will be available here once online billing is ready.</p>
+      </div>
+    </>
+  );
+}

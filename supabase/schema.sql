@@ -3,8 +3,6 @@
 -- QuoteSnap owns only qs_* tables and policies.
 -- Supabase Auth (auth.users) is shared, but authorization is app-specific.
 
-create extension if not exists pgcrypto;
-
 -- ============================================================
 -- Organizations / memberships
 -- ============================================================
@@ -25,7 +23,7 @@ create table if not exists public.qs_organizations (
   logo_url text,
   brand_color text,
   plan text not null default 'free'
-    check (plan in ('free','pro','business')),
+    check (plan in ('free','starter','pro','business')),
   subscription_status text not null default 'inactive'
     check (subscription_status in ('inactive','trialing','active','past_due','canceled','incomplete')),
   stripe_customer_id text unique,
@@ -147,6 +145,34 @@ begin
 end;
 $func$;
 
+-- Plans are granted by the server after payment, never by the user.
+-- Runs as the caller (not security definer) so it can tell app users from the server.
+create or replace function public.qs_protect_billing()
+returns trigger
+language plpgsql
+set search_path = public
+as $func$
+begin
+  if current_user not in ('authenticated', 'anon') then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.plan := 'free';
+    new.subscription_status := 'inactive';
+    new.stripe_customer_id := null;
+    new.stripe_subscription_id := null;
+    new.trial_ends_at := null;
+  elsif (new.plan, new.subscription_status, new.stripe_customer_id, new.stripe_subscription_id, new.trial_ends_at)
+    is distinct from
+    (old.plan, old.subscription_status, old.stripe_customer_id, old.stripe_subscription_id, old.trial_ends_at) then
+    raise exception 'billing fields can only be changed by the server';
+  end if;
+
+  return new;
+end;
+$func$;
+
 
 drop trigger if exists qs_organization_owner_membership on public.qs_organizations;
 create trigger qs_organization_owner_membership
@@ -157,6 +183,11 @@ drop trigger if exists qs_protect_org_owner on public.qs_organizations;
 create trigger qs_protect_org_owner
 before update on public.qs_organizations
 for each row execute function public.qs_protect_org_owner();
+
+drop trigger if exists qs_protect_billing on public.qs_organizations;
+create trigger qs_protect_billing
+before insert or update on public.qs_organizations
+for each row execute function public.qs_protect_billing();
 
 -- ============================================================
 -- Customers
@@ -242,10 +273,6 @@ create index if not exists qs_quotes_customer_idx
 create index if not exists qs_quotes_created_at_idx
   on public.qs_quotes(organization_id, created_at desc);
 
-create unique index if not exists qs_quotes_public_token_hash_idx
-  on public.qs_quotes(public_token_hash)
-  where public_token_hash is not null;
-
 -- ============================================================
 -- Quote line items
 -- ============================================================
@@ -254,7 +281,7 @@ create table if not exists public.qs_quote_items (
   id uuid primary key default gen_random_uuid(),
   quote_id uuid not null references public.qs_quotes(id) on delete cascade,
   service_id uuid references public.qs_services(id) on delete set null,
-  description text not null check (length(trim(description)) between 1 and 500),
+  description text not null check (length(trim(description)) between 1 and 5000),
   quantity numeric(12,3) not null default 1 check (quantity > 0),
   unit_price_cents bigint not null default 0 check (unit_price_cents >= 0),
   line_total_cents bigint not null default 0 check (line_total_cents >= 0),
@@ -315,6 +342,7 @@ create index if not exists qs_audit_entity_idx
 create or replace function public.qs_set_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = now();
@@ -400,6 +428,7 @@ for insert
 to authenticated
 with check (
   public.qs_has_role(organization_id, array['owner','admin'])
+  and role <> 'owner'
 );
 
 drop policy if exists qs_members_update on public.qs_organization_members;
@@ -407,7 +436,10 @@ create policy qs_members_update
 on public.qs_organization_members
 for update
 to authenticated
-using (public.qs_has_role(organization_id, array['owner','admin']))
+using (
+  public.qs_has_role(organization_id, array['owner','admin'])
+  and role <> 'owner'
+)
 with check (
   public.qs_has_role(organization_id, array['owner','admin'])
   and role <> 'owner'
@@ -453,7 +485,7 @@ create policy qs_customers_delete
 on public.qs_customers
 for delete
 to authenticated
-using (public.qs_has_role(organization_id, array['owner','admin','manager']));
+using (public.qs_has_role(organization_id, array['owner','admin','manager','member']));
 
 -- Services
 drop policy if exists qs_services_select on public.qs_services;
@@ -516,7 +548,10 @@ create policy qs_quotes_delete
 on public.qs_quotes
 for delete
 to authenticated
-using (public.qs_has_role(organization_id, array['owner','admin','manager']));
+using (
+  public.qs_has_role(organization_id, array['owner','admin','manager'])
+  or (status = 'draft' and created_by = auth.uid())
+);
 
 -- Quote items: authorization is derived from the quote's organization.
 drop policy if exists qs_quote_items_select on public.qs_quote_items;
@@ -727,7 +762,7 @@ as $$
     q.valid_until
   from public.qs_quotes q
   join public.qs_organizations o on o.id = q.organization_id
-  where q.public_token_hash = encode(digest(p_token, 'sha256'), 'hex')
+  where q.public_token_hash = encode(sha256(convert_to(p_token, 'UTF8')), 'hex')
     and (
       q.public_token_expires_at is null
       or q.public_token_expires_at > now()
@@ -746,7 +781,7 @@ as $func$
   select i.description, i.quantity, i.unit_price_cents, i.line_total_cents, i.sort_order
   from public.qs_quote_items i
   join public.qs_quotes q on q.id = i.quote_id
-  where q.public_token_hash = encode(digest(p_token, 'sha256'), 'hex')
+  where q.public_token_hash = encode(sha256(convert_to(p_token, 'UTF8')), 'hex')
     and (q.public_token_expires_at is null or q.public_token_expires_at > now())
     and q.status not in ('canceled','expired')
   order by i.sort_order, i.created_at;
@@ -762,7 +797,7 @@ declare changed integer;
 begin
   update public.qs_quotes
   set status = 'accepted', accepted_at = now(), updated_at = now()
-  where public_token_hash = encode(digest(p_token, 'sha256'), 'hex')
+  where public_token_hash = encode(sha256(convert_to(p_token, 'UTF8')), 'hex')
     and (public_token_expires_at is null or public_token_expires_at > now())
     and status in ('draft','sent','viewed');
   get diagnostics changed = row_count;
